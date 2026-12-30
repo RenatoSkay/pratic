@@ -37,21 +37,23 @@ def montar_sistema(nivel):
         "If the student made no mistakes, praise them briefly."
     )
 
-def chat_gemini(sistema, msgs):
-    c = genai.Client(api_key=chave("GEMINI_API_KEY"))
-    conteudo = [
-        types.Content(
-            role="user" if m["role"] == "user" else "model",
-            parts=[types.Part.from_text(text=m["content"])],
+def chat_gemini(modelo):
+    def f(sistema, msgs):
+        c = genai.Client(api_key=chave("GEMINI_API_KEY"))
+        conteudo = [
+            types.Content(
+                role="user" if m["role"] == "user" else "model",
+                parts=[types.Part.from_text(text=m["content"])],
+            )
+            for m in msgs
+        ]
+        r = c.models.generate_content(
+            model=modelo,
+            contents=conteudo,
+            config=types.GenerateContentConfig(system_instruction=sistema),
         )
-        for m in msgs
-    ]
-    r = c.models.generate_content(
-        model="gemini-2.5-flash",
-        contents=conteudo,
-        config=types.GenerateContentConfig(system_instruction=sistema),
-    )
-    return r.text
+        return r.text
+    return f
 
 def chat_compat(base, chave_nome, modelo):
     def f(sistema, msgs):
@@ -64,12 +66,13 @@ def chat_compat(base, chave_nome, modelo):
     return f
 
 PROVEDORES = [
-    ("Gemini", "GEMINI_API_KEY", chat_gemini),
+    ("Gemini", "GEMINI_API_KEY", chat_gemini("gemini-3.8-flash")),
+    ("Gemini Lite", "GEMINI_API_KEY", chat_gemini("gemini-3.5-flash-lite")),
     ("Groq", "GROQ_API_KEY",
-     chat_compat("https://api.groq.com/openai/v1", "GROQ_API_KEY", "llama-3.3-70b-versatile")),
+     chat_compat("https://api.groq.com/openai/v1", "GROQ_API_KEY", "openai/gpt-oss-120b")),
     ("OpenRouter", "OPENROUTER_API_KEY",
      chat_compat("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY",
-                 "meta-llama/llama-3.3-70b-instruct:free")),
+                 "meta-llama/llama-3.3-70b-instruct")),
 ]
 
 def responder(sistema, msgs):
