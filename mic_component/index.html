@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { font-family: sans-serif; margin: 0; text-align: center; }
+  button { font-size: 18px; padding: 12px 22px; border: 0; border-radius: 10px; background: #ff4b4b; color: #fff; }
+  #st { margin-top: 8px; color: #555; font-size: 15px; }
+</style>
+</head>
+<body>
+<button id="b">▶ Começar a conversa</button>
+<div id="st"></div>
+<script>
+function send(type, data) {
+  window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type: type }, data), "*");
+}
+send("streamlit:componentReady", { apiVersion: 1 });
+send("streamlit:setFrameHeight", { height: 90 });
+
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const st = document.getElementById("st");
+const b = document.getElementById("b");
+let rec = null, ativo = false, falando = false, esperando = false, ultimoSpeak = null;
+
+function status(t) { st.textContent = t; }
+
+function ouvir() {
+  if (!ativo || falando) return;
+  rec = new SR();
+  rec.lang = "en-US";
+  rec.interimResults = false;
+  rec.continuous = false;
+  rec.onresult = function (e) {
+    const t = e.results[0][0].transcript;
+    status("Você: " + t);
+    esperando = true;
+    send("streamlit:setComponentValue", { value: { text: t, id: Date.now() }, dataType: "json" });
+    setTimeout(function () { if (esperando && ativo) { esperando = false; ouvir(); } }, 25000);
+  };
+  rec.onerror = function (e) {
+    if (e.error === "not-allowed") {
+      status("Permita o microfone no navegador.");
+      ativo = false;
+      b.textContent = "▶ Começar a conversa";
+    }
+  };
+  rec.onend = function () {
+    if (ativo && !falando && !esperando) setTimeout(ouvir, 300);
+  };
+  try { rec.start(); status("🎤 Ouvindo..."); } catch (e) {}
+}
+
+function falar(texto, r) {
+  esperando = false;
+  falando = true;
+  status("🔊 Falando...");
+  try { if (rec) rec.abort(); } catch (e) {}
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(texto);
+  u.lang = "en-US";
+  u.rate = r;
+  u.onend = function () { falando = false; ouvir(); };
+  u.onerror = u.onend;
+  speechSynthesis.speak(u);
+}
+
+b.onclick = function () {
+  if (!SR) { status("Use o Chrome."); return; }
+  if (!ativo) {
+    ativo = true;
+    b.textContent = "⏹ Parar";
+    speechSynthesis.speak(new SpeechSynthesisUtterance(""));
+    ouvir();
+  } else {
+    ativo = false;
+    b.textContent = "▶ Começar a conversa";
+    try { if (rec) rec.abort(); } catch (e) {}
+    speechSynthesis.cancel();
+    status("");
+  }
+};
+
+window.addEventListener("message", function (ev) {
+  if (ev.data.type !== "streamlit:render") return;
+  const a = ev.data.args || {};
+  if (a.speak_id && a.speak_id !== ultimoSpeak) {
+    ultimoSpeak = a.speak_id;
+    if (ativo && a.speak) falar(a.speak, a.rate || 0.9);
+  }
+});
+</script>
+</body>
+</html>
