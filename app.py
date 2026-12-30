@@ -27,9 +27,15 @@ NIVEIS = {
 
 def montar_sistema(nivel):
     return (
-        "You are a friendly English teacher having a spoken conversation with a Brazilian student. "
+        "You are a friendly English teacher having a spoken conversation with a Brazilian student named Renato. "
         + NIVEIS[nivel]
-        + "\nAlways answer in this exact format:\n"
+        + "\nThe student's messages come from automatic speech recognition, which often mishears "
+        "words because of a Brazilian accent. Some messages end with a list of other possible "
+        "transcriptions. Use them and the context to guess what the student really meant. "
+        "Never treat a probable recognition mistake as a grammar mistake. If a word looks "
+        "misheard, say in Portuguese which word you think they meant and that the pronunciation "
+        "may need practice. If you truly cannot understand, ask them to repeat.\n"
+        "Always answer in this exact format:\n"
         "1) Your reply in English (short, 1-3 sentences, ending with a question). No emojis.\n"
         "2) A line with only: ---\n"
         "3) In Portuguese (Brazil): the translation of your reply, then corrections of the "
@@ -113,8 +119,15 @@ valor = mic(
 if valor and valor.get("id") != st.session_state.ultimo_id:
     st.session_state.ultimo_id = valor["id"]
     st.session_state.msgs.append({"role": "user", "content": valor["text"]})
+    para_ia = list(st.session_state.msgs)
+    outras = [a for a in valor.get("alts", []) if a and a != valor["text"]]
+    if outras:
+        para_ia[-1] = {
+            "role": "user",
+            "content": valor["text"] + "\n[Other possible transcriptions: " + " | ".join(outras) + "]",
+        }
     try:
-        resp, quem = responder(montar_sistema(nivel), list(st.session_state.msgs))
+        resp, quem = responder(montar_sistema(nivel), para_ia)
         st.session_state.msgs.append({"role": "assistant", "content": resp})
         st.session_state.speak = resp.partition("---")[0].strip()
         st.session_state.speak_id += 1
