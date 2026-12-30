@@ -57,7 +57,7 @@ def chat_gemini(modelo):
 
 def chat_compat(base, chave_nome, modelo):
     def f(sistema, msgs):
-        c = OpenAI(base_url=base, api_key=chave(chave_nome))
+        c = OpenAI(base_url=base, api_key=chave(chave_nome), timeout=20)
         r = c.chat.completions.create(
             model=modelo,
             messages=[{"role": "system", "content": sistema}] + msgs,
@@ -66,8 +66,8 @@ def chat_compat(base, chave_nome, modelo):
     return f
 
 PROVEDORES = [
-    ("Gemini", "GEMINI_API_KEY", chat_gemini("gemini-3.8-flash")),
     ("Gemini Lite", "GEMINI_API_KEY", chat_gemini("gemini-3.5-flash-lite")),
+    ("Gemini", "GEMINI_API_KEY", chat_gemini("gemini-3.8-flash")),
     ("Groq", "GROQ_API_KEY",
      chat_compat("https://api.groq.com/openai/v1", "GROQ_API_KEY", "openai/gpt-oss-120b")),
     ("OpenRouter", "OPENROUTER_API_KEY",
