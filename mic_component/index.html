@@ -5,25 +5,61 @@
 <style>
   body { font-family: sans-serif; margin: 0; text-align: center; }
   button { font-size: 18px; padding: 12px 22px; border: 0; border-radius: 10px; background: #ff4b4b; color: #fff; }
+  select { margin-top: 8px; font-size: 14px; padding: 4px; max-width: 95%; }
   #st { margin-top: 8px; color: #555; font-size: 15px; }
 </style>
 </head>
 <body>
-<button id="b">▶ Começar a conversa</button>
+<button id="b">▶ Começar a conversa</button><br>
+<select id="v"></select>
 <div id="st"></div>
 <script>
 function send(type, data) {
   window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type: type }, data), "*");
 }
 send("streamlit:componentReady", { apiVersion: 1 });
-send("streamlit:setFrameHeight", { height: 90 });
+send("streamlit:setFrameHeight", { height: 130 });
 
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const st = document.getElementById("st");
 const b = document.getElementById("b");
+const sel = document.getElementById("v");
 let rec = null, ativo = false, falando = false, esperando = false, ultimoSpeak = null;
+let vozes = [];
 
 function status(t) { st.textContent = t; }
+
+function guardar(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+function ler(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+
+function escolherAuto() {
+  const preferidas = ["aria", "jenny", "zira", "samantha", "google us english",
+                      "google uk english female", "female", "karen", "moira", "susan", "hazel"];
+  for (const p of preferidas) {
+    const v = vozes.find(function (x) { return x.name.toLowerCase().indexOf(p) >= 0; });
+    if (v) return v;
+  }
+  return vozes.find(function (v) { return v.lang === "en-US"; }) || vozes[0] || null;
+}
+
+function carregarVozes() {
+  vozes = speechSynthesis.getVoices().filter(function (v) {
+    return (v.lang || "").toLowerCase().indexOf("en") === 0;
+  });
+  sel.innerHTML = "";
+  vozes.forEach(function (v) {
+    const o = document.createElement("option");
+    o.value = v.name;
+    o.textContent = v.name + " (" + v.lang + ")";
+    sel.appendChild(o);
+  });
+  const salvo = ler("voz");
+  const alvo = vozes.find(function (v) { return v.name === salvo; }) || escolherAuto();
+  if (alvo) sel.value = alvo.name;
+}
+speechSynthesis.onvoiceschanged = carregarVozes;
+carregarVozes();
+sel.onchange = function () { guardar("voz", sel.value); };
 
 function ouvir() {
   if (!ativo || falando) return;
@@ -31,11 +67,15 @@ function ouvir() {
   rec.lang = "en-US";
   rec.interimResults = false;
   rec.continuous = false;
+  rec.maxAlternatives = 3;
   rec.onresult = function (e) {
-    const t = e.results[0][0].transcript;
+    const alts = [];
+    for (let i = 0; i < e.results[0].length; i++) alts.push(e.results[0][i].transcript);
+    const t = alts[0];
     status("Você: " + t);
     esperando = true;
-    send("streamlit:setComponentValue", { value: { text: t, id: Date.now() }, dataType: "json" });
+    send("streamlit:setComponentValue",
+         { value: { text: t, alts: alts, id: Date.now() }, dataType: "json" });
     setTimeout(function () { if (esperando && ativo) { esperando = false; ouvir(); } }, 25000);
   };
   rec.onerror = function (e) {
@@ -60,6 +100,8 @@ function falar(texto, r) {
   const u = new SpeechSynthesisUtterance(texto);
   u.lang = "en-US";
   u.rate = r;
+  const v = vozes.find(function (x) { return x.name === sel.value; });
+  if (v) u.voice = v;
   u.onend = function () { falando = false; ouvir(); };
   u.onerror = u.onend;
   speechSynthesis.speak(u);
