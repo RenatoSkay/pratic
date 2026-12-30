@@ -1,12 +1,16 @@
-# app.py  ->  streamlit run app.py
-import os, hashlib
+import os
 import streamlit as st
-from gtts import gTTS
+import streamlit.components.v1 as components
 from openai import OpenAI
 from google import genai
 from google.genai import types
 
 st.set_page_config(page_title="Pratique Inglês", page_icon="🗣️")
+
+mic = components.declare_component(
+    "mic",
+    path=os.path.join(os.path.dirname(os.path.abspath(__file__)), "mic_component"),
+)
 
 def chave(nome):
     try:
@@ -16,7 +20,7 @@ def chave(nome):
 
 NIVEIS = {
     "Criança": "The student is a child. Use very short, simple sentences and easy words like animals, colors, food and family. Be playful and cheerful.",
-    "Iniciante": "The student is a beginner. Use short sentences (max 8 words), present tense, and very common words. Speak slowly.",
+    "Iniciante": "The student is a beginner. Use short sentences (max 8 words), present tense, and very common words.",
     "Intermediário": "The student is intermediate. Use natural everyday English, some phrasal verbs, and ask follow-up questions.",
     "Avançado": "The student is advanced. Use natural, fluent English with idioms, and challenge them with opinions and debate.",
 }
@@ -26,7 +30,7 @@ def montar_sistema(nivel):
         "You are a friendly English teacher having a spoken conversation with a Brazilian student. "
         + NIVEIS[nivel]
         + "\nAlways answer in this exact format:\n"
-        "1) Your reply in English (short, 1-3 sentences, ending with a question).\n"
+        "1) Your reply in English (short, 1-3 sentences, ending with a question). No emojis.\n"
         "2) A line with only: ---\n"
         "3) In Portuguese (Brazil): the translation of your reply, then corrections of the "
         "student's last message (what was wrong and the right way), then one short tip. "
@@ -78,94 +82,50 @@ def responder(sistema, msgs):
             continue
     raise RuntimeError("Nenhuma IA respondeu. Tente de novo em instantes.")
 
-def transcrever(dados):
-    if chave("GROQ_API_KEY"):
-        try:
-            c = OpenAI(base_url="https://api.groq.com/openai/v1", api_key=chave("GROQ_API_KEY"))
-            r = c.audio.transcriptions.create(
-                model="whisper-large-v3-turbo",
-                file=("fala.wav", dados),
-                language="en",
-            )
-            return r.text
-        except Exception:
-            pass
-    if chave("GEMINI_API_KEY"):
-        c = genai.Client(api_key=chave("GEMINI_API_KEY"))
-        r = c.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=[
-                types.Part.from_bytes(data=dados, mime_type="audio/wav"),
-                "Transcribe exactly what the speaker said, in English. Output only the text.",
-            ],
-        )
-        return r.text.strip()
-    raise RuntimeError("Sem chave para transcrever.")
-
-def falar(texto, lento):
-    import io
-    buf = io.BytesIO()
-    gTTS(text=texto, lang="en", slow=lento).write_to_fp(buf)
-    return buf.getvalue()
-
-# ---------------- interface ----------------
 st.title("🗣️ Pratique inglês com IA")
 
 nivel = st.sidebar.selectbox("Nível", list(NIVEIS.keys()), index=1)
 if st.sidebar.button("Nova conversa"):
     st.session_state.msgs = []
-    st.session_state.ultimo_audio = None
+    st.session_state.speak = ""
     st.rerun()
 
 st.session_state.setdefault("msgs", [])
-st.session_state.setdefault("ultimo_audio", None)
-st.session_state.setdefault("tocar", False)
+st.session_state.setdefault("ultimo_id", None)
+st.session_state.setdefault("speak", "")
+st.session_state.setdefault("speak_id", 0)
+
+rate = 0.8 if nivel in ("Criança", "Iniciante") else 1.0
+
+valor = mic(
+    speak=st.session_state.speak,
+    speak_id=st.session_state.speak_id,
+    rate=rate,
+    key="mic",
+    default=None,
+)
+
+if valor and valor.get("id") != st.session_state.ultimo_id:
+    st.session_state.ultimo_id = valor["id"]
+    st.session_state.msgs.append({"role": "user", "content": valor["text"]})
+    try:
+        resp, quem = responder(montar_sistema(nivel), list(st.session_state.msgs))
+        st.session_state.msgs.append({"role": "assistant", "content": resp})
+        st.session_state.speak = resp.partition("---")[0].strip()
+        st.session_state.speak_id += 1
+    except Exception as e:
+        st.session_state.msgs.append({"role": "assistant", "content": f"Erro: {e}"})
+    st.rerun()
 
 if not st.session_state.msgs:
-    st.info("Fale ou digite em inglês para começar. Ex.: Hello, my name is Renato.")
+    st.info("Toque em Começar a conversa e fale em inglês. Ex.: Hello, my name is Renato.")
 
-for i, m in enumerate(st.session_state.msgs):
+for m in reversed(st.session_state.msgs):
     with st.chat_message(m["role"]):
         if m["role"] == "assistant":
             ingles, _, pt = m["content"].partition("---")
             st.markdown(f"**{ingles.strip()}**")
             if pt.strip():
                 st.caption(pt.strip())
-            if m.get("audio"):
-                ultima = i == len(st.session_state.msgs) - 1
-                st.audio(m["audio"], format="audio/mp3",
-                         autoplay=ultima and st.session_state.tocar)
         else:
             st.write(m["content"])
-st.session_state.tocar = False
-
-gravacao = st.audio_input("🎤 Fale em inglês")
-digitado = st.chat_input("Ou digite aqui")
-
-texto = None
-if gravacao is not None:
-    dados = gravacao.getvalue()
-    h = hashlib.md5(dados).hexdigest()
-    if h != st.session_state.ultimo_audio:
-        st.session_state.ultimo_audio = h
-        with st.spinner("Ouvindo..."):
-            try:
-                texto = transcrever(dados)
-            except Exception as e:
-                st.error(f"Não consegui transcrever: {e}")
-if digitado:
-    texto = digitado
-
-if texto:
-    st.session_state.msgs.append({"role": "user", "content": texto})
-    historico = [{"role": m["role"], "content": m["content"]} for m in st.session_state.msgs]
-    with st.spinner("Pensando..."):
-        try:
-            resp, quem = responder(montar_sistema(nivel), historico)
-            ingles = resp.partition("---")[0].strip()
-            audio = falar(ingles, lento=nivel in ("Criança", "Iniciante"))
-            st.session_state.msgs.append({"role": "assistant", "content": resp, "audio": audio})
-            st.session_state.tocar = True
-        except Exception as e:
-            st.error(str(e))
-    st.rerun()
